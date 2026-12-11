@@ -61,6 +61,7 @@ function resetAll() {
 
 const navItems = [
   { label: "运营概览", path: "/" },
+  { label: "双入口覆盖复核", path: "/coverage" },
   { label: "加载序列", path: "/timeline" },
   { label: "DNS解析", path: "/dns" },
   { label: "TCP连接", path: "/tcp" },

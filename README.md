@@ -13,10 +13,16 @@
 .
 ├── frontend/                 Vue 3 + Vite + TypeScript 前端（唯一运行单元）
 │   ├── src/views/WorkbenchView.vue|tsx  全部模块共享工作台
+│   ├── src/views/CoverageReviewView.vue 双入口发布浏览器执行覆盖复核
 │   ├── src/domain/           每个模块独立数据计算与状态逻辑
+│   │   └── coverage.ts       双入口覆盖规则（纯函数，不依赖 DOM/localStorage）
 │   ├── src/api/local-service.ts   本地数据服务：列表、筛选、动作流转、导出
+│   ├── src/api/coverage-service.ts 覆盖复核服务：候选/采样/报告卡口/导出
 │   ├── src/data/             模块元数据 / 示例数据 / localStorage 持久化
+│   │   ├── coverage-seed.ts  两个发布候选与冷浏览器采样示例
+│   │   └── coverage-store.ts 覆盖复核独立存储键 load-timeline:coverage-review
 │   └── vite.config.ts        dev server 配置（open: false，无 /api 代理）
+├── verify/                   脱离浏览器的规则复核与 Playwright 真机复核（非运行单元）
 ├── .gitignore
 └── docker-compose.yml
 ```
@@ -70,3 +76,40 @@ npm run build
 - 状态流转由 `local-service.ts` 统一落盘，模块级字段校验和动作规则在
   `frontend/src/domain/<模块>.ts`，共享页面不写业务判断。
 - 想回到初始数据：清掉浏览器里 `load-timeline:entries` 这一项，或调用 `resetModule(模块)`。
+
+## 双入口发布浏览器执行覆盖复核
+
+入口在侧栏「双入口覆盖复核」（路由 `/coverage`），用于核对同一次构建在两个发布入口的真实浏览器执行情况：
+
+- **工作台冷开（workbench）**：冷浏览器打开工作台首页，只执行应用脚本；剖面分包（`profile-*.js`）
+  的实际下载数必须为零，零下载会作为显式记录保留、可逐条核对。
+- **图册·沿线剖面（atlas）**：进入 `desk.html` 后点击「查看沿线剖面」，才会动态下载并执行剖面分包。
+
+核心规则（全部在 `src/domain/coverage.ts` 纯函数里，可脱离浏览器复核）：
+
+1. **同一次构建归属**：覆盖结论按发布候选（构建编号）隔离，报告只在同一候选内汇总。
+2. **三类覆盖判断**：首页用过的资源、仅图册点击后执行的资源、未获得执行资料的资源。
+3. **请求与执行分开核对**：每条证据分别记录请求次数与是否执行，零下载显式记 0。
+4. **跨版本领用卡口**：同名分包按内容哈希识别；哈希不一致（同名但内容已变）禁止领用前一版的已执行结论。
+5. **报告卡口**：零入口验证时不能生成报告；只核过首页时只能出「工作台复核（仅首页）」，
+   明确标注哪个入口已验证、哪个仍待核，不能当作整个候选已通过；两入口齐全后才能出完整报告，
+   新报告会注明替代的上一版。
+6. **补测留痕**：异常采样保留原记录，补测后按最新观测更新判断，历史观测仍可查。
+
+覆盖复核数据独立存放在 `load-timeline:coverage-review`，与时序工作台的 `load-timeline:entries` 互不影响。
+
+### 复核方式
+
+```bash
+# 1) 领域规则 + 服务层（node 直跑，localStorage 已用桩替代）
+cd verify && node coverage-rules.test.mjs && node coverage-service.test.mjs
+
+# 2) 真机复核（先构建，再起静态服务器，最后跑 Playwright）
+cd frontend && npm run build
+cd ../verify/browser-harness
+node static-server.mjs ../../frontend/dist 8123 &
+PLAYWRIGHT_BROWSERS_PATH=<浏览器缓存目录> node e2e-coverage.mjs
+```
+
+真机复核会真实断言：冷开工作台 `profile-*.js` 下载数为零；图册点击后该分包恰好下载一次并渲染；
+复核页的零下载核对、违规拦截、补测更新、报告卡口与 CSV 导出均符合预期。
